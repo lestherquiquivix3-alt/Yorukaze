@@ -129,6 +129,7 @@ public class YorukazePlugin extends JavaPlugin {
         c.addDefault("ability2.bleed-seconds", 5);
         c.addDefault("ability2.bleed-damage", 1.0);
         c.addDefault("ability2.range", 5.5);
+        c.addDefault("ability2.animation-seconds", 0.5);
 
         c.options().copyDefaults(true);
         saveConfig();
