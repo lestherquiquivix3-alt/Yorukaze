@@ -13,12 +13,15 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -53,6 +56,17 @@ public class WeaponListener implements Listener {
         lastSweepFxMs.remove(event.getPlayer().getUniqueId());
     }
 
+    @EventHandler
+    public void onAirSwing(PlayerInteractEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND) return;
+        if (event.getAction() != Action.LEFT_CLICK_AIR) return;
+        Player player = event.getPlayer();
+        if (!plugin.isYorukaze(player.getInventory().getItemInMainHand())) return;
+        if (player.getAttackCooldown() >= 0.85f) {
+            playSweepFx(player);
+        }
+    }
+
     @EventHandler(ignoreCancelled = true)
     public void onMeleeHit(EntityDamageByEntityEvent event) {
         if (!(event.getDamager() instanceof Player player)) return;
@@ -60,7 +74,6 @@ public class WeaponListener implements Listener {
         if (internalSkillDamageLock.contains(player.getUniqueId())) return;
         if (!plugin.isYorukaze(player.getInventory().getItemInMainHand())) return;
 
-        // Crit & Sweep custom particles + sounds
         if (event.isCritical()) {
             playCritFx(player, target);
         } else if (event.getCause() == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK
@@ -89,17 +102,39 @@ public class WeaponListener implements Listener {
     private void playCritFx(Player player, LivingEntity target) {
         World world = target.getWorld();
         Location hitLoc = target.getLocation().add(0, target.getHeight() * 0.55, 0);
-        Particle.DustTransition critTrail = new Particle.DustTransition(Color.WHITE, Color.fromRGB(220, 38, 38), 1.6f);
 
-        world.spawnParticle(Particle.CRIT, hitLoc, 16, 0.35, 0.4, 0.35, 0.25);
-        world.spawnParticle(Particle.ENCHANTED_HIT, hitLoc, 14, 0.35, 0.4, 0.35, 0.2);
-        world.spawnParticle(Particle.ELECTRIC_SPARK, hitLoc, 12, 0.35, 0.4, 0.35, 0.2);
-        world.spawnParticle(Particle.END_ROD, hitLoc, 6, 0.2, 0.3, 0.2, 0.06);
-        world.spawnParticle(Particle.DUST_COLOR_TRANSITION, hitLoc, 14, 0.35, 0.4, 0.35, 0, critTrail);
+        Vector fwd = player.getEyeLocation().getDirection().normalize();
+        Vector right = fwd.clone().crossProduct(new Vector(0, 1, 0));
+        if (right.lengthSquared() < 0.001) right = new Vector(1, 0, 0);
+        else right.normalize();
+        Vector up = right.clone().crossProduct(fwd).normalize();
 
-        world.playSound(hitLoc, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.15f, 1.1f);
-        world.playSound(hitLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.85f, 1.9f);
-        world.playSound(hitLoc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.25f, 2.0f);
+        Particle.DustTransition critTrail = new Particle.DustTransition(Color.WHITE, Color.fromRGB(220, 38, 38), 2.0f);
+        Particle.DustTransition violetTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(147, 51, 234), 1.8f);
+
+        // Diagonal katana cut right through the enemy
+        for (double s = -1.2; s <= 1.2; s += 0.14) {
+            Location slashPt = hitLoc.clone().add(right.clone().multiply(s)).add(up.clone().multiply(s * 0.8));
+            world.spawnParticle(Particle.DUST_COLOR_TRANSITION, slashPt, 2, 0.03, 0.03, 0.03, 0, critTrail);
+            world.spawnParticle(Particle.END_ROD, slashPt, 1, 0.02, 0.02, 0.02, 0.02);
+        }
+
+        // Ground impact ring + sparks
+        spawnRing(world, target.getLocation().add(0, 0.15, 0), 1.2, 18,
+                new Particle.DustOptions(Color.fromRGB(192, 132, 252), 1.5f), Particle.SOUL_FIRE_FLAME);
+
+        world.spawnParticle(Particle.CRIT, hitLoc, 22, 0.4, 0.45, 0.4, 0.3);
+        world.spawnParticle(Particle.ENCHANTED_HIT, hitLoc, 20, 0.4, 0.45, 0.4, 0.25);
+        world.spawnParticle(Particle.ELECTRIC_SPARK, hitLoc, 16, 0.35, 0.4, 0.35, 0.22);
+        world.spawnParticle(Particle.CHERRY_LEAVES, hitLoc, 10, 0.5, 0.5, 0.5, 0.06);
+        world.spawnParticle(Particle.DUST_COLOR_TRANSITION, hitLoc, 12, 0.3, 0.35, 0.3, 0, violetTrail);
+
+        // Samurai Crit Sound (impact + razor sweep + steel ring + wind snap)
+        world.playSound(hitLoc, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.25f, 1.15f);
+        world.playSound(hitLoc, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.05f, 1.65f);
+        world.playSound(hitLoc, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.42f, 2.0f);
+        world.playSound(hitLoc, Sound.BLOCK_GRINDSTONE_USE, 0.35f, 2.0f);
+        world.playSound(hitLoc, Sound.ENTITY_BREEZE_WIND_BURST, 0.55f, 1.75f);
     }
 
     private void playSweepFx(Player player) {
@@ -115,25 +150,34 @@ public class WeaponListener implements Listener {
         fwd.normalize();
         Vector right = new Vector(-fwd.getZ(), 0, fwd.getX()).normalize();
 
-        Particle.DustTransition sweepTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(220, 38, 38), 1.5f);
+        Particle.DustTransition sweepTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(220, 38, 38), 1.8f);
+        Particle.DustOptions whiteEdge = new Particle.DustOptions(Color.WHITE, 1.4f);
         Location center = player.getLocation().add(0, 1.1, 0);
 
-        for (double a = -1.1; a <= 1.1; a += 0.14) {
-            Location pt = center.clone()
-                    .add(fwd.clone().multiply(Math.cos(a) * 2.2))
-                    .add(right.clone().multiply(Math.sin(a) * 2.2));
-            world.spawnParticle(Particle.DUST_COLOR_TRANSITION, pt, 2, 0.04, 0.04, 0.04, 0, sweepTrail);
-            if (Math.abs(a) < 0.6) {
-                world.spawnParticle(Particle.WITCH, pt, 1, 0.05, 0.05, 0.05, 0.02);
+        // Double-layered katana crescent arc
+        for (double a = -1.2; a <= 1.2; a += 0.12) {
+            double cos = Math.cos(a);
+            double sin = Math.sin(a);
+            Location inner = center.clone().add(fwd.clone().multiply(cos * 2.15)).add(right.clone().multiply(sin * 2.15));
+            Location outer = center.clone().add(fwd.clone().multiply(cos * 2.55)).add(right.clone().multiply(sin * 2.55));
+            world.spawnParticle(Particle.DUST_COLOR_TRANSITION, inner, 2, 0.04, 0.04, 0.04, 0, sweepTrail);
+            world.spawnParticle(Particle.DUST, outer, 1, 0.02, 0.02, 0.02, 0, whiteEdge);
+            if (Math.abs(a) < 0.7) {
+                world.spawnParticle(Particle.WITCH, inner, 1, 0.05, 0.05, 0.05, 0.03);
+                world.spawnParticle(Particle.SOUL_FIRE_FLAME, outer, 1, 0.04, 0.04, 0.04, 0.02);
             }
         }
 
-        Location front = center.clone().add(fwd.clone().multiply(1.8));
-        world.spawnParticle(Particle.SWEEP_ATTACK, front, 2, 0.45, 0.2, 0.45, 0);
-        world.spawnParticle(Particle.CHERRY_LEAVES, front, 6, 0.7, 0.35, 0.7, 0.04);
+        Location front = center.clone().add(fwd.clone().multiply(2.0));
+        world.spawnParticle(Particle.SWEEP_ATTACK, front, 2, 0.5, 0.2, 0.5, 0);
+        world.spawnParticle(Particle.END_ROD, front, 5, 0.6, 0.25, 0.6, 0.04);
+        world.spawnParticle(Particle.CHERRY_LEAVES, front, 8, 0.85, 0.35, 0.85, 0.05);
 
-        world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.1f, 1.15f);
-        world.playSound(center, Sound.ITEM_TRIDENT_THROW, 0.55f, 1.7f);
+        // Samurai Swing Sound (fast blade whoosh + wind burst + zip + subtle steel ting)
+        world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.15f, 1.45f);
+        world.playSound(center, Sound.ENTITY_BREEZE_WIND_BURST, 0.5f, 1.8f);
+        world.playSound(center, Sound.ENTITY_ARROW_SHOOT, 0.45f, 1.95f);
+        world.playSound(center, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.22f, 2.0f);
     }
 
     @EventHandler
@@ -209,6 +253,7 @@ public class WeaponListener implements Listener {
 
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.7f, 1.8f);
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.0f, 1.4f);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_BREEZE_WIND_BURST, 0.65f, 1.6f);
         player.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, player.getLocation().add(0, 1, 0), 25, 0.4, 0.5, 0.4, 0.15);
         player.getWorld().spawnParticle(Particle.DUST, player.getLocation().add(0, 1, 0),
                 18, 0.4, 0.4, 0.4, 0, new Particle.DustOptions(Color.fromRGB(192, 132, 252), 1.3f));
@@ -271,8 +316,10 @@ public class WeaponListener implements Listener {
             }
         }
 
-        world.playSound(originBase, Sound.BLOCK_ANVIL_LAND, 0.4f, 2.0f);
-        world.playSound(originBase, Sound.ITEM_TRIDENT_THROW, 1.2f, 1.5f);
+        // Unsheathe katana from scabbard sound + sonic dash
+        world.playSound(originBase, Sound.BLOCK_GRINDSTONE_USE, 0.75f, 1.95f);
+        world.playSound(originBase, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.5f, 2.0f);
+        world.playSound(originBase, Sound.ENTITY_BREEZE_WIND_BURST, 0.8f, 1.6f);
         player.setVelocity(flatForward.clone().multiply(1.55).setY(0.18));
         spawnRing(world, originBase.clone().add(0, 0.25, 0), 1.8, 28,
                 new Particle.DustOptions(Color.fromRGB(192, 132, 252), 2.0f), Particle.END_ROD);
@@ -314,7 +361,8 @@ public class WeaponListener implements Listener {
                     double endAngle = startAngle + 0.75;
 
                     if (tick == Math.max(1, (int) Math.round(totalTicks * 0.15)) || tick % 3 == 0) {
-                        world.playSound(originBase, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.4f, 0.65f + (float) (sweep * 0.6));
+                        world.playSound(originBase, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.4f, 1.2f + (float) (sweep * 0.55));
+                        world.playSound(originBase, Sound.ENTITY_ARROW_SHOOT, 0.65f, 1.9f);
                     }
 
                     Location slashOrigin = originEye.clone().add(fFwd.clone().multiply(0.8));
@@ -335,6 +383,7 @@ public class WeaponListener implements Listener {
                             if (rFrac > 0.95) {
                                 world.spawnParticle(Particle.DUST, arc1, 1, 0.03, 0.03, 0.03, 0, whiteCore);
                                 world.spawnParticle(Particle.END_ROD, arc1, 1, 0.04, 0.04, 0.04, 0.02);
+                                world.spawnParticle(Particle.ENCHANTED_HIT, arc1, 1, 0.05, 0.05, 0.05, 0.05);
                             }
 
                             Location arc2 = slashOrigin.clone()
@@ -345,6 +394,7 @@ public class WeaponListener implements Listener {
                             if (rFrac > 0.95) {
                                 world.spawnParticle(Particle.ELECTRIC_SPARK, arc2, 2, 0.08, 0.08, 0.08, 0.06);
                                 world.spawnParticle(Particle.CRIT, arc2, 2, 0.1, 0.1, 0.1, 0.12);
+                                world.spawnParticle(Particle.SOUL_FIRE_FLAME, arc2, 1, 0.04, 0.04, 0.04, 0.02);
                             }
                         }
                     }
@@ -377,6 +427,7 @@ public class WeaponListener implements Listener {
                                 world.spawnParticle(Particle.DUST_COLOR_TRANSITION, col, 6, 0.35, 0.15, 0.35, 0, violetToCrimson);
                                 world.spawnParticle(Particle.END_ROD, col, 2, 0.2, 0.1, 0.2, 0.04);
                                 world.spawnParticle(Particle.ELECTRIC_SPARK, col, 4, 0.4, 0.2, 0.4, 0.2);
+                                world.spawnParticle(Particle.ENCHANTED_HIT, col, 3, 0.3, 0.15, 0.3, 0.1);
                             }
                             Location mid = base.clone().add(0, 1.2, 0);
                             world.spawnParticle(Particle.SWEEP_ATTACK, mid, 5, 0.6, 0.5, 0.6, 0);
@@ -387,9 +438,16 @@ public class WeaponListener implements Listener {
                         internalSkillDamageLock.remove(player.getUniqueId());
                     }
 
-                    world.playSound(centerBlast, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.5f, 0.8f);
-                    world.playSound(centerBlast, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 1.1f, 1.4f);
-                    world.playSound(centerBlast, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.4f, 1.6f);
+                    world.playSound(centerBlast, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.5f, 0.9f);
+                    world.playSound(centerBlast, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.65f, 2.0f);
+                    world.playSound(centerBlast, Sound.ENTITY_BREEZE_WIND_BURST, 1.0f, 1.25f);
+                    world.playSound(centerBlast, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.9f, 1.4f);
+                }
+
+                // Final katana sheathe click at end of animation
+                if (tick == totalTicks - 1) {
+                    world.playSound(player.getLocation(), Sound.BLOCK_ANVIL_LAND, 0.25f, 2.0f);
+                    world.playSound(player.getLocation(), Sound.ENTITY_IRON_GOLEM_REPAIR, 0.35f, 1.85f);
                 }
 
                 if (tick >= totalTicks) {
