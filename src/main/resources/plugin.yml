@@ -1,0 +1,15 @@
+name: Yorukaze
+version: 1.0.0
+main: com.example.yorukaze.YorukazePlugin
+api-version: '1.21.11'
+author: Les13
+description: Yorukaze 1/1 Custom Katana Plugin - Made by Les13 and Oscar
+commands:
+  yorukaze:
+    description: Manage and give the Yorukaze katana
+    usage: /yorukaze <give|config|reload>
+    permission: yorukaze.admin
+permissions:
+  yorukaze.admin:
+    description: Allows giving Yorukaze and opening the config GUI
+    default: op
