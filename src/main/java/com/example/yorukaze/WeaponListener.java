@@ -8,6 +8,8 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.damage.DamageType;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -22,6 +24,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -46,9 +49,7 @@ public class WeaponListener implements Listener {
     }
 
     @EventHandler
-    public void onJoin(PlayerJoinEvent event) {
-        plugin.restoreBossBars(event.getPlayer());
-    }
+    public void onJoin(PlayerJoinEvent event) { plugin.restoreBossBars(event.getPlayer()); }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
@@ -58,21 +59,21 @@ public class WeaponListener implements Listener {
 
     @EventHandler
     public void onAirSwing(PlayerInteractEvent event) {
-        if (event.getHand() != EquipmentSlot.HAND) return;
-        if (event.getAction() != Action.LEFT_CLICK_AIR) return;
+        if (event.getHand() != EquipmentSlot.HAND || event.getAction() != Action.LEFT_CLICK_AIR) return;
         Player player = event.getPlayer();
-        if (!plugin.isYorukaze(player.getInventory().getItemInMainHand())) return;
-        if (player.getAttackCooldown() >= 0.85f) {
+        if (plugin.isYorukaze(player.getInventory().getItemInMainHand()) && player.getAttackCooldown() >= 0.85f) {
             playSweepFx(player);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onMeleeHit(EntityDamageByEntityEvent event) {
+        if (event.getDamageSource().getDamageType() == DamageType.OUT_OF_WORLD) return;
         if (!(event.getDamager() instanceof Player player)) return;
         if (!(event.getEntity() instanceof LivingEntity target)) return;
         if (internalSkillDamageLock.contains(player.getUniqueId())) return;
-        if (!plugin.isYorukaze(player.getInventory().getItemInMainHand())) return;
+        ItemStack held = player.getInventory().getItemInMainHand();
+        if (!plugin.isYorukaze(held)) return;
 
         if (event.isCritical()) {
             playCritFx(player, target);
@@ -91,6 +92,9 @@ public class WeaponListener implements Listener {
             plugin.getHitCounters().put(player.getUniqueId(), 0);
             int bleedSec = Math.max(1, c.getInt("passive2.bleed-seconds", 5));
             double bleedDmg = Math.max(0.5, c.getDouble("passive2.bleed-damage", 1.0));
+            double procDmg = bleedDmg + (getSharpnessBonus(held) * 0.5);
+            plugin.dealTrueDamage(target, procDmg, player);
+            applyFireAspect(held, target);
             plugin.applyBleed(target, bleedSec, bleedDmg, player.getUniqueId());
             player.sendActionBar(Component.text("KETSUEKI NO NOROI! Enemy is bleeding!", YorukazePlugin.CRIMSON));
             target.getWorld().playSound(target.getLocation(), Sound.ENTITY_PLAYER_HURT_SWEET_BERRY_BUSH, 1.0f, 0.8f);
@@ -99,25 +103,39 @@ public class WeaponListener implements Listener {
         }
     }
 
+    private double getStrengthBonus(Player player) {
+        PotionEffect str = player.getPotionEffect(PotionEffectType.STRENGTH);
+        return str != null ? (str.getAmplifier() + 1) * 3.0 : 0.0;
+    }
+
+    private double getSharpnessBonus(ItemStack weapon) {
+        if (weapon == null) return 0.0;
+        int lvl = weapon.getEnchantmentLevel(Enchantment.SHARPNESS);
+        return lvl > 0 ? (0.5 * lvl) + 0.5 : 0.0;
+    }
+
+    private void applyFireAspect(ItemStack weapon, LivingEntity target) {
+        if (weapon == null) return;
+        int fire = weapon.getEnchantmentLevel(Enchantment.FIRE_ASPECT);
+        if (fire > 0) target.setFireTicks(Math.max(target.getFireTicks(), fire * 80));
+    }
+
     private void playCritFx(Player player, LivingEntity target) {
         World world = target.getWorld();
         Location hitLoc = target.getLocation().add(0, target.getHeight() * 0.55, 0);
-
         Vector fwd = player.getEyeLocation().getDirection().normalize();
         Vector right = fwd.clone().crossProduct(new Vector(0, 1, 0));
-        if (right.lengthSquared() < 0.001) right = new Vector(1, 0, 0);
-        else right.normalize();
+        right = right.lengthSquared() < 0.001 ? new Vector(1, 0, 0) : right.normalize();
         Vector up = right.clone().crossProduct(fwd).normalize();
 
         Particle.DustTransition critTrail = new Particle.DustTransition(Color.WHITE, Color.fromRGB(220, 38, 38), 2.0f);
         Particle.DustTransition violetTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(147, 51, 234), 1.8f);
 
         for (double s = -1.2; s <= 1.2; s += 0.14) {
-            Location slashPt = hitLoc.clone().add(right.clone().multiply(s)).add(up.clone().multiply(s * 0.8));
-            world.spawnParticle(Particle.DUST_COLOR_TRANSITION, slashPt, 2, 0.03, 0.03, 0.03, 0, critTrail);
-            world.spawnParticle(Particle.END_ROD, slashPt, 1, 0.02, 0.02, 0.02, 0.02);
+            Location pt = hitLoc.clone().add(right.clone().multiply(s)).add(up.clone().multiply(s * 0.8));
+            world.spawnParticle(Particle.DUST_COLOR_TRANSITION, pt, 2, 0.03, 0.03, 0.03, 0, critTrail);
+            world.spawnParticle(Particle.END_ROD, pt, 1, 0.02, 0.02, 0.02, 0.02);
         }
-
         spawnRing(world, target.getLocation().add(0, 0.15, 0), 1.2, 18,
                 new Particle.DustOptions(Color.fromRGB(192, 132, 252), 1.5f), Particle.SOUL_FIRE_FLAME);
 
@@ -136,15 +154,12 @@ public class WeaponListener implements Listener {
 
     private void playSweepFx(Player player) {
         long now = System.currentTimeMillis();
-        long last = lastSweepFxMs.getOrDefault(player.getUniqueId(), 0L);
-        if (now - last < 150L) return;
+        if (now - lastSweepFxMs.getOrDefault(player.getUniqueId(), 0L) < 150L) return;
         lastSweepFxMs.put(player.getUniqueId(), now);
 
         World world = player.getWorld();
-        Location eye = player.getEyeLocation();
-        Vector fwd = eye.getDirection().setY(0);
-        if (fwd.lengthSquared() < 0.001) fwd = new Vector(0, 0, 1);
-        fwd.normalize();
+        Vector fwd = player.getEyeLocation().getDirection().setY(0);
+        fwd = fwd.lengthSquared() < 0.001 ? new Vector(0, 0, 1) : fwd.normalize();
         Vector right = new Vector(-fwd.getZ(), 0, fwd.getX()).normalize();
 
         Particle.DustTransition sweepTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(220, 38, 38), 1.8f);
@@ -152,8 +167,7 @@ public class WeaponListener implements Listener {
         Location center = player.getLocation().add(0, 1.1, 0);
 
         for (double a = -1.2; a <= 1.2; a += 0.12) {
-            double cos = Math.cos(a);
-            double sin = Math.sin(a);
+            double cos = Math.cos(a), sin = Math.sin(a);
             Location inner = center.clone().add(fwd.clone().multiply(cos * 2.15)).add(right.clone().multiply(sin * 2.15));
             Location outer = center.clone().add(fwd.clone().multiply(cos * 2.55)).add(right.clone().multiply(sin * 2.55));
             world.spawnParticle(Particle.DUST_COLOR_TRANSITION, inner, 2, 0.04, 0.04, 0.04, 0, sweepTrail);
@@ -163,7 +177,6 @@ public class WeaponListener implements Listener {
                 world.spawnParticle(Particle.SOUL_FIRE_FLAME, outer, 1, 0.04, 0.04, 0.04, 0.02);
             }
         }
-
         Location front = center.clone().add(fwd.clone().multiply(2.0));
         world.spawnParticle(Particle.SWEEP_ATTACK, front, 2, 0.5, 0.2, 0.5, 0);
         world.spawnParticle(Particle.END_ROD, front, 5, 0.6, 0.25, 0.6, 0.04);
@@ -178,28 +191,25 @@ public class WeaponListener implements Listener {
     @EventHandler
     public void onKill(EntityDeathEvent event) {
         Player killer = event.getEntity().getKiller();
-        if (killer == null) return;
-        if (!plugin.isYorukaze(killer.getInventory().getItemInMainHand())) return;
-
+        if (killer == null || !plugin.isYorukaze(killer.getInventory().getItemInMainHand())) return;
         FileConfiguration c = plugin.getConfig();
         if (!c.getBoolean("passive1.enabled", true)) return;
-
         int strLevel = Math.max(1, c.getInt("passive1.kill-strength-level", 2));
-        int strSeconds = Math.max(1, c.getInt("passive1.kill-strength-seconds", 5));
-        killer.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, strSeconds * 20, strLevel - 1, true, false, true));
+        int strSec = Math.max(1, c.getInt("passive1.kill-strength-seconds", 5));
+        killer.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, strSec * 20, strLevel - 1, true, false, true));
     }
 
     @EventHandler
     public void onOffhandPress(PlayerSwapHandItemsEvent event) {
         Player player = event.getPlayer();
-        if (!plugin.isYorukaze(event.getOffHandItem())) return;
+        ItemStack held = event.getOffHandItem();
+        if (!plugin.isYorukaze(held)) return;
         event.setCancelled(true);
-
-        if (player.isSneaking()) triggerIaiSlash(player);
-        else triggerRaijinsWrath(player);
+        if (player.isSneaking()) triggerIaiSlash(player, held);
+        else triggerRaijinsWrath(player, held);
     }
 
-    private void triggerRaijinsWrath(Player player) {
+    private void triggerRaijinsWrath(Player player, ItemStack weapon) {
         FileConfiguration c = plugin.getConfig();
         if (!c.getBoolean("ability1.enabled", true)) return;
 
@@ -208,7 +218,7 @@ public class WeaponListener implements Listener {
         long windowEnd = plugin.getDashWindowExpiry().getOrDefault(id, 0L);
 
         if (remainingCharges > 0 && System.currentTimeMillis() < windowEnd) {
-            performDash(player, c);
+            performDash(player, weapon, c);
             remainingCharges--;
             plugin.getDashCharges().put(id, remainingCharges);
             if (remainingCharges <= 0) plugin.getDashWindowExpiry().remove(id);
@@ -225,22 +235,20 @@ public class WeaponListener implements Listener {
         int totalDashes = Math.max(1, c.getInt("ability1.dashes", 2));
         int speedLevel = Math.max(1, c.getInt("ability1.speed-level", 3));
         int speedSec = Math.max(1, c.getInt("ability1.speed-seconds", 4));
-
         player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, speedSec * 20, speedLevel - 1, true, false, true));
-        performDash(player, c);
+        performDash(player, weapon, c);
 
         if (totalDashes > 1) {
             plugin.getDashCharges().put(id, totalDashes - 1);
             plugin.getDashWindowExpiry().put(id, System.currentTimeMillis() + 6000L);
             player.sendActionBar(Component.text("RAIJIN'S WRATH: " + (totalDashes - 1) + " dash left [Press F]", YorukazePlugin.ACCENT_BRIGHT));
         }
-
         plugin.startAbility1Cooldown(player);
     }
 
-    private void performDash(Player player, FileConfiguration c) {
+    private void performDash(Player player, ItemStack weapon, FileConfiguration c) {
         double power = c.getDouble("ability1.dash-power", 1.6);
-        double dashDamage = c.getDouble("ability1.dash-damage", 0.0);
+        double baseDashDmg = c.getDouble("ability1.dash-damage", 0.0);
 
         Vector dir = player.getLocation().getDirection().normalize().multiply(power);
         dir.setY(Math.max(dir.getY(), 0.28));
@@ -253,12 +261,14 @@ public class WeaponListener implements Listener {
         player.getWorld().spawnParticle(Particle.DUST, player.getLocation().add(0, 1, 0),
                 18, 0.4, 0.4, 0.4, 0, new Particle.DustOptions(Color.fromRGB(192, 132, 252), 1.3f));
 
-        if (dashDamage > 0) {
+        if (baseDashDmg > 0) {
+            double finalDashDmg = baseDashDmg + getStrengthBonus(player) + getSharpnessBonus(weapon);
             internalSkillDamageLock.add(player.getUniqueId());
             try {
                 for (Entity nearby : player.getNearbyEntities(2.6, 2.2, 2.6)) {
                     if (nearby instanceof LivingEntity target && !nearby.equals(player)) {
-                        target.damage(dashDamage, player);
+                        plugin.dealTrueDamage(target, finalDashDmg, player);
+                        applyFireAspect(weapon, target);
                     }
                 }
             } finally {
@@ -267,20 +277,21 @@ public class WeaponListener implements Listener {
         }
     }
 
-    private void triggerIaiSlash(Player player) {
+    private void triggerIaiSlash(Player player, ItemStack weapon) {
         FileConfiguration c = plugin.getConfig();
         if (!c.getBoolean("ability2.enabled", true)) return;
-
         long cd = plugin.getAbility2RemainingSeconds(player);
         if (cd > 0) {
             player.sendActionBar(Component.text("Iai Slash on cooldown: " + cd + "s", NamedTextColor.RED));
             return;
         }
 
-        double damage = Math.max(0.5, c.getDouble("ability2.damage", 8.0));
+        double baseDamage = Math.max(0.5, c.getDouble("ability2.damage", 8.0));
+        double finalDamage = baseDamage + getStrengthBonus(player) + getSharpnessBonus(weapon);
         int bleedSec = Math.max(1, c.getInt("ability2.bleed-seconds", 5));
         double bleedDmg = Math.max(0.5, c.getDouble("ability2.bleed-damage", 1.0));
-        double range = Math.max(2.0, c.getDouble("ability2.range", 5.5));
+        int sweepEdge = weapon != null ? weapon.getEnchantmentLevel(Enchantment.SWEEPING_EDGE) : 0;
+        double range = Math.max(2.0, c.getDouble("ability2.range", 5.5)) + (sweepEdge * 0.5);
         double animSeconds = Math.max(0.3, Math.min(3.0, c.getDouble("ability2.animation-seconds", 0.5)));
 
         final int totalTicks = Math.max(6, (int) Math.round(animSeconds * 20.0));
@@ -290,28 +301,22 @@ public class WeaponListener implements Listener {
         Location originBase = player.getLocation().clone();
         Location originEye = player.getEyeLocation().clone();
         Vector flatForward = originBase.getDirection().setY(0);
-        if (flatForward.lengthSquared() < 0.001) flatForward = new Vector(0, 0, 1);
-        flatForward.normalize();
+        flatForward = flatForward.lengthSquared() < 0.001 ? new Vector(0, 0, 1) : flatForward.normalize();
 
         Vector forward = originEye.getDirection().normalize();
-        Vector worldUp = new Vector(0, 1, 0);
-        Vector right = forward.clone().crossProduct(worldUp);
-        if (right.lengthSquared() < 0.001) right = new Vector(1, 0, 0);
-        else right.normalize();
+        Vector right = forward.clone().crossProduct(new Vector(0, 1, 0));
+        right = right.lengthSquared() < 0.001 ? new Vector(1, 0, 0) : right.normalize();
         Vector up = right.clone().crossProduct(forward).normalize();
 
         List<LivingEntity> targets = new ArrayList<>();
         for (Entity entity : player.getNearbyEntities(range + 1.5, range, range + 1.5)) {
             if (!(entity instanceof LivingEntity target) || entity.equals(player)) continue;
-            Location targetCenter = target.getLocation().add(0, target.getHeight() * 0.5, 0);
-            if (originEye.distance(targetCenter) > range + 1.2) continue;
-            Vector toTarget = targetCenter.toVector().subtract(originEye.toVector()).normalize();
-            if (forward.dot(toTarget) >= 0.15) {
+            Location tc = target.getLocation().add(0, target.getHeight() * 0.5, 0);
+            if (originEye.distance(tc) <= range + 1.2 && forward.dot(tc.toVector().subtract(originEye.toVector()).normalize()) >= 0.15) {
                 targets.add(target);
             }
         }
 
-        // Unsheathe katana from scabbard sound + standing stance wind ring (no dash)
         world.playSound(originBase, Sound.BLOCK_GRINDSTONE_USE, 0.75f, 1.95f);
         world.playSound(originBase, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.5f, 2.0f);
         world.playSound(originBase, Sound.ENTITY_BREEZE_WIND_BURST, 0.8f, 1.6f);
@@ -323,21 +328,13 @@ public class WeaponListener implements Listener {
         Particle.DustTransition violetToCrimson = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(220, 38, 38), 2.7f);
         Particle.DustTransition whiteToViolet = new Particle.DustTransition(Color.WHITE, Color.fromRGB(147, 51, 234), 2.5f);
 
-        final Vector fFwd = forward;
-        final Vector fRight = right;
-        final Vector fUp = up;
-        final Vector fFlat = flatForward;
+        final Vector fFwd = forward, fRight = right, fUp = up, fFlat = flatForward;
 
         new BukkitRunnable() {
             int tick = 0;
-
             @Override
             public void run() {
-                if (!player.isOnline()) {
-                    cancel();
-                    return;
-                }
-
+                if (!player.isOnline()) { cancel(); return; }
                 double progress = (double) tick / totalTicks;
 
                 if (progress <= 0.35) {
@@ -350,8 +347,7 @@ public class WeaponListener implements Listener {
                 if (progress >= 0.10 && progress <= 0.85) {
                     double sweep = (progress - 0.10) / 0.75;
                     double arcRadius = Math.max(3.2, range * 0.88);
-                    double startAngle = -1.35 + (sweep * 2.15);
-                    double endAngle = startAngle + 0.75;
+                    double startAngle = -1.35 + (sweep * 2.15), endAngle = startAngle + 0.75;
 
                     if (tick == Math.max(1, (int) Math.round(totalTicks * 0.15)) || tick % 3 == 0) {
                         world.playSound(originBase, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.4f, 1.2f + (float) (sweep * 0.55));
@@ -359,19 +355,13 @@ public class WeaponListener implements Listener {
                     }
 
                     Location slashOrigin = originEye.clone().add(fFwd.clone().multiply(0.8));
-
                     for (double a = startAngle; a <= endAngle; a += 0.08) {
-                        double sin = Math.sin(a);
-                        double cos = Math.cos(a);
-
+                        double sin = Math.sin(a), cos = Math.cos(a);
                         for (double rFrac = 0.72; rFrac <= 1.04; rFrac += 0.16) {
                             double r = arcRadius * rFrac;
-                            Vector forwardReach = fFwd.clone().multiply(cos * r);
+                            Vector reach = fFwd.clone().multiply(cos * r);
 
-                            Location arc1 = slashOrigin.clone()
-                                    .add(forwardReach)
-                                    .add(fRight.clone().multiply(sin * r * 0.95))
-                                    .add(fUp.clone().multiply(sin * r * 0.45));
+                            Location arc1 = slashOrigin.clone().add(reach).add(fRight.clone().multiply(sin * r * 0.95)).add(fUp.clone().multiply(sin * r * 0.45));
                             world.spawnParticle(Particle.DUST_COLOR_TRANSITION, arc1, 2, 0.06, 0.06, 0.06, 0, violetToCrimson);
                             if (rFrac > 0.95) {
                                 world.spawnParticle(Particle.DUST, arc1, 1, 0.03, 0.03, 0.03, 0, whiteCore);
@@ -379,10 +369,7 @@ public class WeaponListener implements Listener {
                                 world.spawnParticle(Particle.ENCHANTED_HIT, arc1, 1, 0.05, 0.05, 0.05, 0.05);
                             }
 
-                            Location arc2 = slashOrigin.clone()
-                                    .add(forwardReach)
-                                    .add(fRight.clone().multiply(-sin * r * 0.95))
-                                    .add(fUp.clone().multiply(sin * r * 0.45));
+                            Location arc2 = slashOrigin.clone().add(reach).add(fRight.clone().multiply(-sin * r * 0.95)).add(fUp.clone().multiply(sin * r * 0.45));
                             world.spawnParticle(Particle.DUST_COLOR_TRANSITION, arc2, 2, 0.06, 0.06, 0.06, 0, whiteToViolet);
                             if (rFrac > 0.95) {
                                 world.spawnParticle(Particle.ELECTRIC_SPARK, arc2, 2, 0.08, 0.08, 0.08, 0.06);
@@ -410,7 +397,8 @@ public class WeaponListener implements Listener {
                     try {
                         for (LivingEntity target : targets) {
                             if (!target.isValid() || target.isDead()) continue;
-                            target.damage(damage, player);
+                            plugin.dealTrueDamage(target, finalDamage, player);
+                            applyFireAspect(weapon, target);
                             plugin.applyBleed(target, bleedSec, bleedDmg, player.getUniqueId());
                             target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 10, 2, true, false, false));
 
@@ -442,23 +430,18 @@ public class WeaponListener implements Listener {
                     world.playSound(player.getLocation(), Sound.ENTITY_IRON_GOLEM_REPAIR, 0.35f, 1.85f);
                 }
 
-                if (tick >= totalTicks) {
-                    cancel();
-                }
+                if (tick >= totalTicks) cancel();
                 tick++;
             }
         }.runTaskTimer(plugin, 0L, 1L);
     }
 
-    private void spawnRing(World world, Location center, double radius, int points,
-                           Particle.DustOptions dust, Particle accent) {
+    private void spawnRing(World world, Location center, double radius, int points, Particle.DustOptions dust, Particle accent) {
         for (int i = 0; i < points; i++) {
             double angle = (2 * Math.PI * i) / points;
             Location p = center.clone().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
             world.spawnParticle(Particle.DUST, p, 2, 0.08, 0.08, 0.08, 0, dust);
-            if (i % 2 == 0) {
-                world.spawnParticle(accent, p, 1, 0.05, 0.05, 0.05, 0.03);
-            }
+            if (i % 2 == 0) world.spawnParticle(accent, p, 1, 0.05, 0.05, 0.05, 0.03);
         }
     }
 }
