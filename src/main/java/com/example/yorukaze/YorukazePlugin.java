@@ -82,7 +82,6 @@ public class YorukazePlugin extends JavaPlugin {
         }
 
         getServer().getPluginManager().registerEvents(new WeaponListener(this), this);
-        getServer().getPluginManager().registerEvents(new ConfigGui(this), this);
 
         startPassiveAndBossBarTask();
         startBleedTask();
