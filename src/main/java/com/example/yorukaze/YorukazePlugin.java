@@ -7,12 +7,15 @@ import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EquipmentSlotGroup;
@@ -40,11 +43,7 @@ public class YorukazePlugin extends JavaPlugin {
     public static final TextColor DESC_GRAY = TextColor.color(0xCCCCCC);
     public static final TextColor PIPE_GRAY = TextColor.color(0x555555);
 
-    private NamespacedKey weaponKey;
-    private NamespacedKey damageAttrKey;
-    private NamespacedKey speedAttrKey;
-    private NamespacedKey katanaModelKey;
-
+    private NamespacedKey weaponKey, katanaModelKey;
     private final Map<UUID, Long> ability1Cooldowns = new HashMap<>();
     private final Map<UUID, Long> ability2Cooldowns = new HashMap<>();
     private final Map<UUID, BossBar> ability1Bars = new HashMap<>();
@@ -58,7 +57,6 @@ public class YorukazePlugin extends JavaPlugin {
         public int remainingSeconds;
         public double damagePerSecond;
         public UUID attackerId;
-
         public BleedState(int remainingSeconds, double damagePerSecond, UUID attackerId) {
             this.remainingSeconds = remainingSeconds;
             this.damagePerSecond = damagePerSecond;
@@ -69,31 +67,23 @@ public class YorukazePlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         weaponKey = new NamespacedKey(this, "yorukaze_weapon");
-        damageAttrKey = new NamespacedKey(this, "yorukaze_damage");
-        speedAttrKey = new NamespacedKey(this, "yorukaze_speed");
         katanaModelKey = new NamespacedKey("yorukaze", "katana");
-
         setupDefaults();
 
-        YorukazeCommand command = new YorukazeCommand(this);
+        YorukazeCommand cmd = new YorukazeCommand(this);
         if (getCommand("yorukaze") != null) {
-            getCommand("yorukaze").setExecutor(command);
-            getCommand("yorukaze").setTabCompleter(command);
+            getCommand("yorukaze").setExecutor(cmd);
+            getCommand("yorukaze").setTabCompleter(cmd);
         }
-
         getServer().getPluginManager().registerEvents(new WeaponListener(this), this);
-
         startPassiveAndBossBarTask();
         startBleedTask();
-
         getLogger().info("Yorukaze plugin enabled! Made by Les13");
     }
 
     @Override
     public void onDisable() {
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            removeBossBars(player);
-        }
+        for (Player p : Bukkit.getOnlinePlayers()) removeBossBars(p);
     }
 
     private void setupDefaults() {
@@ -102,19 +92,16 @@ public class YorukazePlugin extends JavaPlugin {
         c.addDefault("weapon.attack-speed", 1.6);
         c.addDefault("weapon.enforce-one-of-one", true);
         c.addDefault("weapon.claimed", false);
-
         c.addDefault("passive1.enabled", true);
         c.addDefault("passive1.speed-level", 2);
         c.addDefault("passive1.weaving-level", 2);
         c.addDefault("passive1.night-invisibility", true);
         c.addDefault("passive1.kill-strength-level", 2);
         c.addDefault("passive1.kill-strength-seconds", 5);
-
         c.addDefault("passive2.enabled", true);
         c.addDefault("passive2.hits-required", 10);
         c.addDefault("passive2.bleed-seconds", 5);
         c.addDefault("passive2.bleed-damage", 1.0);
-
         c.addDefault("ability1.enabled", true);
         c.addDefault("ability1.cooldown-seconds", 60);
         c.addDefault("ability1.dashes", 2);
@@ -122,7 +109,6 @@ public class YorukazePlugin extends JavaPlugin {
         c.addDefault("ability1.dash-damage", 0.0);
         c.addDefault("ability1.speed-level", 3);
         c.addDefault("ability1.speed-seconds", 4);
-
         c.addDefault("ability2.enabled", true);
         c.addDefault("ability2.cooldown-seconds", 90);
         c.addDefault("ability2.damage", 8.0);
@@ -130,7 +116,6 @@ public class YorukazePlugin extends JavaPlugin {
         c.addDefault("ability2.bleed-damage", 1.0);
         c.addDefault("ability2.range", 5.5);
         c.addDefault("ability2.animation-seconds", 0.5);
-
         c.options().copyDefaults(true);
         saveConfig();
     }
@@ -141,10 +126,10 @@ public class YorukazePlugin extends JavaPlugin {
         return item;
     }
 
+    @SuppressWarnings("deprecation")
     public void applyYorukazeMeta(ItemStack item) {
         ItemMeta meta = item.getItemMeta();
         if (meta == null) return;
-
         FileConfiguration c = getConfig();
         double atkDmg = c.getDouble("weapon.attack-damage", 8.0);
         double atkSpd = c.getDouble("weapon.attack-speed", 1.6);
@@ -152,14 +137,15 @@ public class YorukazePlugin extends JavaPlugin {
         meta.displayName(Component.text("Yorukaze", ACCENT_BRIGHT).decoration(TextDecoration.ITALIC, false));
         meta.setItemModel(katanaModelKey);
         meta.setUnbreakable(true);
+        meta.setFireResistant(true);
         meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE);
 
         meta.removeAttributeModifier(Attribute.ATTACK_DAMAGE);
         meta.removeAttributeModifier(Attribute.ATTACK_SPEED);
         meta.addAttributeModifier(Attribute.ATTACK_DAMAGE, new AttributeModifier(
-                damageAttrKey, atkDmg - 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND));
+                NamespacedKey.minecraft("base_attack_damage"), atkDmg - 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND));
         meta.addAttributeModifier(Attribute.ATTACK_SPEED, new AttributeModifier(
-                speedAttrKey, atkSpd - 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND));
+                NamespacedKey.minecraft("base_attack_speed"), atkSpd - 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND));
 
         List<Component> lore = new ArrayList<>();
         lore.add(plain("A cursed katana forged from midnight wind and thunder.", LORE_GRAY));
@@ -174,20 +160,17 @@ public class YorukazePlugin extends JavaPlugin {
             int weav = c.getInt("passive1.weaving-level", 2);
             int str = c.getInt("passive1.kill-strength-level", 2);
             int strSec = c.getInt("passive1.kill-strength-seconds", 5);
-            lore.add(Component.empty()
-                    .append(plain("Gain permanent ", DESC_GRAY))
+            lore.add(Component.empty().append(plain("Gain permanent ", DESC_GRAY))
                     .append(plain("Speed " + toRoman(spd), NamedTextColor.WHITE))
                     .append(plain(" and ", DESC_GRAY))
                     .append(plain("Weaving " + toRoman(weav), NamedTextColor.WHITE))
                     .append(plain(".", DESC_GRAY)));
             if (c.getBoolean("passive1.night-invisibility", true)) {
-                lore.add(Component.empty()
-                        .append(plain("Gain ", DESC_GRAY))
+                lore.add(Component.empty().append(plain("Gain ", DESC_GRAY))
                         .append(plain("Invisibility", NamedTextColor.WHITE))
                         .append(plain(" during nighttime.", DESC_GRAY)));
             }
-            lore.add(Component.empty()
-                    .append(plain("After every kill, gain ", DESC_GRAY))
+            lore.add(Component.empty().append(plain("After every kill, gain ", DESC_GRAY))
                     .append(plain("Strength " + toRoman(str), NamedTextColor.WHITE))
                     .append(plain(" for ", DESC_GRAY))
                     .append(plain(strSec + "s", NamedTextColor.WHITE))
@@ -202,12 +185,11 @@ public class YorukazePlugin extends JavaPlugin {
             int hits = c.getInt("passive2.hits-required", 10);
             int bleedSec = c.getInt("passive2.bleed-seconds", 5);
             double bleedDmg = c.getDouble("passive2.bleed-damage", 1.0);
-            lore.add(Component.empty()
-                    .append(plain("Every ", DESC_GRAY))
+            lore.add(Component.empty().append(plain("Every ", DESC_GRAY))
                     .append(plain(hits + " hits", NamedTextColor.WHITE))
                     .append(plain(" inflicts ", DESC_GRAY))
                     .append(plain("Bleeding", NamedTextColor.WHITE))
-                    .append(plain(" (" + bleedSec + "s, " + formatHearts(bleedDmg) + "/s).", DESC_GRAY)));
+                    .append(plain(" (" + bleedSec + "s, " + formatHearts(bleedDmg) + "/s true dmg).", DESC_GRAY)));
         } else {
             lore.add(plain("Disabled in config.", PIPE_GRAY));
         }
@@ -220,19 +202,15 @@ public class YorukazePlugin extends JavaPlugin {
             int spd = c.getInt("ability1.speed-level", 3);
             int spdSec = c.getInt("ability1.speed-seconds", 4);
             double dashDmg = c.getDouble("ability1.dash-damage", 0.0);
-            lore.add(Component.empty()
-                    .append(plain("Gain ", DESC_GRAY))
+            lore.add(Component.empty().append(plain("Gain ", DESC_GRAY))
                     .append(plain(dashes + " consecutive dashes", NamedTextColor.WHITE))
                     .append(plain(" forward", DESC_GRAY)));
-            Component line2 = Component.empty()
-                    .append(plain("and ", DESC_GRAY))
+            Component line2 = Component.empty().append(plain("and ", DESC_GRAY))
                     .append(plain("Speed " + toRoman(spd), NamedTextColor.WHITE))
                     .append(plain(" for ", DESC_GRAY))
                     .append(plain(spdSec + "s", NamedTextColor.WHITE))
                     .append(plain(".", DESC_GRAY));
-            if (dashDmg > 0) {
-                line2 = line2.append(plain(" (" + formatHearts(dashDmg) + " dash dmg)", DESC_GRAY));
-            }
+            if (dashDmg > 0) line2 = line2.append(plain(" (" + formatHearts(dashDmg) + " true dmg)", DESC_GRAY));
             lore.add(line2);
         } else {
             lore.add(plain("Disabled in config.", PIPE_GRAY));
@@ -245,9 +223,8 @@ public class YorukazePlugin extends JavaPlugin {
             double dmg = c.getDouble("ability2.damage", 8.0);
             int bleedSec = c.getInt("ability2.bleed-seconds", 5);
             lore.add(plain("Perform a swift samurai sword slash,", DESC_GRAY));
-            lore.add(Component.empty()
-                    .append(plain("dealing ", DESC_GRAY))
-                    .append(plain(formatHearts(dmg), NamedTextColor.WHITE))
+            lore.add(Component.empty().append(plain("dealing ", DESC_GRAY))
+                    .append(plain(formatHearts(dmg) + " true damage", NamedTextColor.WHITE))
                     .append(plain(" and ", DESC_GRAY))
                     .append(plain("Bleeding", NamedTextColor.WHITE))
                     .append(plain(" for ", DESC_GRAY))
@@ -262,6 +239,15 @@ public class YorukazePlugin extends JavaPlugin {
         item.setItemMeta(meta);
     }
 
+    public void dealTrueDamage(LivingEntity target, double amount, Player attacker) {
+        if (amount <= 0 || !target.isValid() || target.isDead() || target.isInvulnerable()) return;
+        if (target instanceof Player p && (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR)) return;
+        target.setNoDamageTicks(0);
+        DamageSource.Builder builder = DamageSource.builder(DamageType.OUT_OF_WORLD);
+        if (attacker != null) builder.withCausingEntity(attacker).withDirectEntity(attacker);
+        target.damage(amount, builder.build());
+    }
+
     public void syncAllOnlineYorukaze() {
         for (Player player : Bukkit.getOnlinePlayers()) {
             for (ItemStack item : player.getInventory().getContents()) {
@@ -271,8 +257,8 @@ public class YorukazePlugin extends JavaPlugin {
     }
 
     public boolean isYorukaze(ItemStack item) {
-        if (item == null || !item.hasItemMeta()) return false;
-        return item.getItemMeta().getPersistentDataContainer().has(weaponKey, PersistentDataType.BYTE);
+        return item != null && item.hasItemMeta()
+                && item.getItemMeta().getPersistentDataContainer().has(weaponKey, PersistentDataType.BYTE);
     }
 
     private Component plain(String text, TextColor color) {
@@ -303,11 +289,7 @@ public class YorukazePlugin extends JavaPlugin {
 
     public String toRoman(int level) {
         return switch (Math.max(1, level)) {
-            case 1 -> "I";
-            case 2 -> "II";
-            case 3 -> "III";
-            case 4 -> "IV";
-            case 5 -> "V";
+            case 1 -> "I"; case 2 -> "II"; case 3 -> "III"; case 4 -> "IV"; case 5 -> "V";
             default -> String.valueOf(level);
         };
     }
@@ -317,34 +299,30 @@ public class YorukazePlugin extends JavaPlugin {
     }
 
     public void startAbility1Cooldown(Player player) {
-        int seconds = Math.max(1, getConfig().getInt("ability1.cooldown-seconds", 60));
-        ability1Cooldowns.put(player.getUniqueId(), System.currentTimeMillis() + (seconds * 1000L));
-        updateBossBar(player, ability1Cooldowns, ability1Bars, "RAIJIN'S WRATH", seconds, BossBar.Color.PURPLE);
+        int sec = Math.max(1, getConfig().getInt("ability1.cooldown-seconds", 60));
+        ability1Cooldowns.put(player.getUniqueId(), System.currentTimeMillis() + (sec * 1000L));
+        updateBossBar(player, ability1Cooldowns, ability1Bars, "RAIJIN'S WRATH", sec, BossBar.Color.PURPLE);
     }
 
     public void startAbility2Cooldown(Player player) {
-        int seconds = Math.max(1, getConfig().getInt("ability2.cooldown-seconds", 90));
-        ability2Cooldowns.put(player.getUniqueId(), System.currentTimeMillis() + (seconds * 1000L));
-        updateBossBar(player, ability2Cooldowns, ability2Bars, "IAI SLASH", seconds, BossBar.Color.RED);
+        int sec = Math.max(1, getConfig().getInt("ability2.cooldown-seconds", 90));
+        ability2Cooldowns.put(player.getUniqueId(), System.currentTimeMillis() + (sec * 1000L));
+        updateBossBar(player, ability2Cooldowns, ability2Bars, "IAI SLASH", sec, BossBar.Color.RED);
     }
 
     public long getAbility1RemainingSeconds(Player player) {
-        long end = ability1Cooldowns.getOrDefault(player.getUniqueId(), 0L);
-        long diff = end - System.currentTimeMillis();
+        long diff = ability1Cooldowns.getOrDefault(player.getUniqueId(), 0L) - System.currentTimeMillis();
         return diff > 0 ? (diff / 1000L) + 1 : 0;
     }
 
     public long getAbility2RemainingSeconds(Player player) {
-        long end = ability2Cooldowns.getOrDefault(player.getUniqueId(), 0L);
-        long diff = end - System.currentTimeMillis();
+        long diff = ability2Cooldowns.getOrDefault(player.getUniqueId(), 0L) - System.currentTimeMillis();
         return diff > 0 ? (diff / 1000L) + 1 : 0;
     }
 
     public void restoreBossBars(Player player) {
-        int total1 = Math.max(1, getConfig().getInt("ability1.cooldown-seconds", 60));
-        int total2 = Math.max(1, getConfig().getInt("ability2.cooldown-seconds", 90));
-        updateBossBar(player, ability1Cooldowns, ability1Bars, "RAIJIN'S WRATH", total1, BossBar.Color.PURPLE);
-        updateBossBar(player, ability2Cooldowns, ability2Bars, "IAI SLASH", total2, BossBar.Color.RED);
+        updateBossBar(player, ability1Cooldowns, ability1Bars, "RAIJIN'S WRATH", Math.max(1, getConfig().getInt("ability1.cooldown-seconds", 60)), BossBar.Color.PURPLE);
+        updateBossBar(player, ability2Cooldowns, ability2Bars, "IAI SLASH", Math.max(1, getConfig().getInt("ability2.cooldown-seconds", 90)), BossBar.Color.RED);
     }
 
     public void removeBossBars(Player player) {
@@ -357,8 +335,7 @@ public class YorukazePlugin extends JavaPlugin {
     private void updateBossBar(Player player, Map<UUID, Long> map, Map<UUID, BossBar> bars,
                                String abilityName, int totalSeconds, BossBar.Color color) {
         UUID id = player.getUniqueId();
-        long end = map.getOrDefault(id, 0L);
-        long remainingMs = end - System.currentTimeMillis();
+        long remainingMs = map.getOrDefault(id, 0L) - System.currentTimeMillis();
         if (remainingMs <= 0) {
             map.remove(id);
             BossBar existing = bars.remove(id);
@@ -385,27 +362,21 @@ public class YorukazePlugin extends JavaPlugin {
     private void startPassiveAndBossBarTask() {
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             FileConfiguration c = getConfig();
-            boolean p1Enabled = c.getBoolean("passive1.enabled", true);
-            int speedAmp = Math.max(0, c.getInt("passive1.speed-level", 2) - 1);
-            int weavingAmp = Math.max(0, c.getInt("passive1.weaving-level", 2) - 1);
-            boolean nightInvis = c.getBoolean("passive1.night-invisibility", true);
-            int total1 = Math.max(1, c.getInt("ability1.cooldown-seconds", 60));
-            int total2 = Math.max(1, c.getInt("ability2.cooldown-seconds", 90));
+            boolean p1 = c.getBoolean("passive1.enabled", true);
+            int spd = Math.max(0, c.getInt("passive1.speed-level", 2) - 1);
+            int weav = Math.max(0, c.getInt("passive1.weaving-level", 2) - 1);
+            boolean invis = c.getBoolean("passive1.night-invisibility", true);
+            int t1 = Math.max(1, c.getInt("ability1.cooldown-seconds", 60));
+            int t2 = Math.max(1, c.getInt("ability2.cooldown-seconds", 90));
 
             for (Player player : Bukkit.getOnlinePlayers()) {
-                updateBossBar(player, ability1Cooldowns, ability1Bars, "RAIJIN'S WRATH", total1, BossBar.Color.PURPLE);
-                updateBossBar(player, ability2Cooldowns, ability2Bars, "IAI SLASH", total2, BossBar.Color.RED);
-
-                if (!p1Enabled) continue;
-                if (!isYorukaze(player.getInventory().getItemInMainHand())) continue;
-
-                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 35, speedAmp, true, false, true));
-                player.addPotionEffect(new PotionEffect(PotionEffectType.WEAVING, 35, weavingAmp, true, false, true));
-                if (nightInvis) {
-                    long time = player.getWorld().getTime();
-                    if (time >= 13000 && time < 23500) {
-                        player.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 35, 0, true, false, true));
-                    }
+                updateBossBar(player, ability1Cooldowns, ability1Bars, "RAIJIN'S WRATH", t1, BossBar.Color.PURPLE);
+                updateBossBar(player, ability2Cooldowns, ability2Bars, "IAI SLASH", t2, BossBar.Color.RED);
+                if (!p1 || !isYorukaze(player.getInventory().getItemInMainHand())) continue;
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 35, spd, true, false, true));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.WEAVING, 35, weav, true, false, true));
+                if (invis && player.getWorld().getTime() >= 13000 && player.getWorld().getTime() < 23500) {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, 35, 0, true, false, true));
                 }
             }
         }, 10L, 10L);
@@ -423,13 +394,10 @@ public class YorukazePlugin extends JavaPlugin {
                     continue;
                 }
                 Player attacker = state.attackerId != null ? Bukkit.getPlayer(state.attackerId) : null;
-                if (attacker != null) target.damage(state.damagePerSecond, attacker);
-                else target.damage(state.damagePerSecond);
-
+                dealTrueDamage(target, state.damagePerSecond, attacker);
                 target.getWorld().spawnParticle(Particle.DUST,
                         target.getLocation().add(0, target.getHeight() * 0.55, 0),
-                        10, 0.25, 0.3, 0.25, 0,
-                        new Particle.DustOptions(Color.fromRGB(190, 15, 35), 1.2f));
+                        10, 0.25, 0.3, 0.25, 0, new Particle.DustOptions(Color.fromRGB(190, 15, 35), 1.2f));
                 state.remainingSeconds--;
                 if (state.remainingSeconds <= 0) it.remove();
             }
