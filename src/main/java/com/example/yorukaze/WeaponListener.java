@@ -14,6 +14,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -24,8 +25,10 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,6 +36,7 @@ public class WeaponListener implements Listener {
 
     private final YorukazePlugin plugin;
     private final Set<UUID> internalSkillDamageLock = new HashSet<>();
+    private final Map<UUID, Long> lastSweepFxMs = new HashMap<>();
 
     public WeaponListener(YorukazePlugin plugin) {
         this.plugin = plugin;
@@ -46,6 +50,7 @@ public class WeaponListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         plugin.removeBossBars(event.getPlayer());
+        lastSweepFxMs.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -54,6 +59,14 @@ public class WeaponListener implements Listener {
         if (!(event.getEntity() instanceof LivingEntity target)) return;
         if (internalSkillDamageLock.contains(player.getUniqueId())) return;
         if (!plugin.isYorukaze(player.getInventory().getItemInMainHand())) return;
+
+        // Crit & Sweep custom particles + sounds
+        if (event.isCritical()) {
+            playCritFx(player, target);
+        } else if (event.getCause() == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK
+                || (player.getAttackCooldown() >= 0.85f && player.getFallDistance() <= 0.0f && !player.isSprinting())) {
+            playSweepFx(player);
+        }
 
         FileConfiguration c = plugin.getConfig();
         if (!c.getBoolean("passive2.enabled", true)) return;
@@ -71,6 +84,56 @@ public class WeaponListener implements Listener {
         } else {
             plugin.getHitCounters().put(player.getUniqueId(), current);
         }
+    }
+
+    private void playCritFx(Player player, LivingEntity target) {
+        World world = target.getWorld();
+        Location hitLoc = target.getLocation().add(0, target.getHeight() * 0.55, 0);
+        Particle.DustTransition critTrail = new Particle.DustTransition(Color.WHITE, Color.fromRGB(220, 38, 38), 1.6f);
+
+        world.spawnParticle(Particle.CRIT, hitLoc, 16, 0.35, 0.4, 0.35, 0.25);
+        world.spawnParticle(Particle.ENCHANTED_HIT, hitLoc, 14, 0.35, 0.4, 0.35, 0.2);
+        world.spawnParticle(Particle.ELECTRIC_SPARK, hitLoc, 12, 0.35, 0.4, 0.35, 0.2);
+        world.spawnParticle(Particle.END_ROD, hitLoc, 6, 0.2, 0.3, 0.2, 0.06);
+        world.spawnParticle(Particle.DUST_COLOR_TRANSITION, hitLoc, 14, 0.35, 0.4, 0.35, 0, critTrail);
+
+        world.playSound(hitLoc, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.15f, 1.1f);
+        world.playSound(hitLoc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.85f, 1.9f);
+        world.playSound(hitLoc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.25f, 2.0f);
+    }
+
+    private void playSweepFx(Player player) {
+        long now = System.currentTimeMillis();
+        long last = lastSweepFxMs.getOrDefault(player.getUniqueId(), 0L);
+        if (now - last < 150L) return;
+        lastSweepFxMs.put(player.getUniqueId(), now);
+
+        World world = player.getWorld();
+        Location eye = player.getEyeLocation();
+        Vector fwd = eye.getDirection().setY(0);
+        if (fwd.lengthSquared() < 0.001) fwd = new Vector(0, 0, 1);
+        fwd.normalize();
+        Vector right = new Vector(-fwd.getZ(), 0, fwd.getX()).normalize();
+
+        Particle.DustTransition sweepTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(220, 38, 38), 1.5f);
+        Location center = player.getLocation().add(0, 1.1, 0);
+
+        for (double a = -1.1; a <= 1.1; a += 0.14) {
+            Location pt = center.clone()
+                    .add(fwd.clone().multiply(Math.cos(a) * 2.2))
+                    .add(right.clone().multiply(Math.sin(a) * 2.2));
+            world.spawnParticle(Particle.DUST_COLOR_TRANSITION, pt, 2, 0.04, 0.04, 0.04, 0, sweepTrail);
+            if (Math.abs(a) < 0.6) {
+                world.spawnParticle(Particle.WITCH, pt, 1, 0.05, 0.05, 0.05, 0.02);
+            }
+        }
+
+        Location front = center.clone().add(fwd.clone().multiply(1.8));
+        world.spawnParticle(Particle.SWEEP_ATTACK, front, 2, 0.45, 0.2, 0.45, 0);
+        world.spawnParticle(Particle.CHERRY_LEAVES, front, 6, 0.7, 0.35, 0.7, 0.04);
+
+        world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.1f, 1.15f);
+        world.playSound(center, Sound.ITEM_TRIDENT_THROW, 0.55f, 1.7f);
     }
 
     @EventHandler
@@ -208,7 +271,6 @@ public class WeaponListener implements Listener {
             }
         }
 
-        // Quickdraw sonic lunge + ground launch ring
         world.playSound(originBase, Sound.BLOCK_ANVIL_LAND, 0.4f, 2.0f);
         world.playSound(originBase, Sound.ITEM_TRIDENT_THROW, 1.2f, 1.5f);
         player.setVelocity(flatForward.clone().multiply(1.55).setY(0.18));
@@ -237,7 +299,6 @@ public class WeaponListener implements Listener {
 
                 double progress = (double) tick / totalTicks;
 
-                // Dash trail under the player during the quickdraw rush
                 if (progress <= 0.35) {
                     Location trailLoc = player.getLocation().add(0, 0.4, 0);
                     world.spawnParticle(Particle.SOUL_FIRE_FLAME, trailLoc, 8, 0.35, 0.2, 0.35, 0.04);
@@ -246,7 +307,6 @@ public class WeaponListener implements Listener {
                     world.spawnParticle(Particle.DUST_COLOR_TRANSITION, trailLoc, 10, 0.35, 0.3, 0.35, 0, whiteToViolet);
                 }
 
-                // Giant sweeping 3D Crescent X-Slashes across the battlefield
                 if (progress >= 0.10 && progress <= 0.85) {
                     double sweep = (progress - 0.10) / 0.75;
                     double arcRadius = Math.max(3.2, range * 0.88);
@@ -263,12 +323,10 @@ public class WeaponListener implements Listener {
                         double sin = Math.sin(a);
                         double cos = Math.cos(a);
 
-                        // Radial depth layering for thick anime blade energy
                         for (double rFrac = 0.72; rFrac <= 1.04; rFrac += 0.16) {
                             double r = arcRadius * rFrac;
                             Vector forwardReach = fFwd.clone().multiply(cos * r);
 
-                            // Diagonal Cut 1 (top-right -> bottom-left)
                             Location arc1 = slashOrigin.clone()
                                     .add(forwardReach)
                                     .add(fRight.clone().multiply(sin * r * 0.95))
@@ -279,7 +337,6 @@ public class WeaponListener implements Listener {
                                 world.spawnParticle(Particle.END_ROD, arc1, 1, 0.04, 0.04, 0.04, 0.02);
                             }
 
-                            // Diagonal Cut 2 (top-left -> bottom-right)
                             Location arc2 = slashOrigin.clone()
                                     .add(forwardReach)
                                     .add(fRight.clone().multiply(-sin * r * 0.95))
@@ -292,7 +349,6 @@ public class WeaponListener implements Listener {
                         }
                     }
 
-                    // Swirling wind petals & sweeping blade shockwaves along the slash front
                     Location slashFront = originBase.clone().add(fFlat.clone().multiply(range * (0.45 + sweep * 0.55))).add(0, 1.1, 0);
                     world.spawnParticle(Particle.SWEEP_ATTACK, slashFront, 4, 1.8, 0.8, 1.8, 0);
                     world.spawnParticle(Particle.CHERRY_LEAVES, slashFront, 12, 2.2, 1.0, 2.2, 0.06);
@@ -300,7 +356,6 @@ public class WeaponListener implements Listener {
                     world.spawnParticle(Particle.CLOUD, slashFront.clone().add(0, -0.7, 0), 6, 1.6, 0.15, 1.6, 0.04);
                 }
 
-                // Impact & Tall Slash Pillars on hit targets
                 if (tick == impactTick) {
                     Location centerBlast = originBase.clone().add(fFlat.clone().multiply(range * 0.65)).add(0, 0.3, 0);
                     spawnRing(world, centerBlast, Math.max(3.5, range * 0.85), 48,
@@ -316,7 +371,6 @@ public class WeaponListener implements Listener {
                             plugin.applyBleed(target, bleedSec, bleedDmg, player.getUniqueId());
                             target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 10, 2, true, false, false));
 
-                            // Tall anime slash pillar erupting through the victim
                             Location base = target.getLocation();
                             for (double y = 0.2; y <= 3.8; y += 0.35) {
                                 Location col = base.clone().add(0, y, 0);
