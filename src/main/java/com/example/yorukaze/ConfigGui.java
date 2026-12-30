@@ -40,7 +40,7 @@ public class ConfigGui {
                         p -> openPassive2(p)),
                 menuBtn("Ability 1: Raijin's Wrath", "Cooldown, dashes, power, dash damage & Speed",
                         p -> openAbility1(p)),
-                menuBtn("Ability 2: Iai Slash", "Cooldown, slash damage, bleed & range",
+                menuBtn("Ability 2: Iai Slash", "Cooldown, slash damage, bleed, range & animation time",
                         p -> openAbility2(p)),
                 menuBtn("Weapon Stats & 1/1", "Attack damage, speed & 1/1 claim limit",
                         p -> openWeaponStats(p)),
@@ -171,7 +171,8 @@ public class ConfigGui {
                                 DialogInput.numberRange("dmg", Component.text("Slash Damage (HP, 2 = 1 Heart)"), 1f, 30f).step(0.5f).initial(clamp((float) c.getDouble("ability2.damage", 8.0), 1f, 30f)).width(240).build(),
                                 DialogInput.numberRange("bleed_sec", Component.text("Bleed Duration (s)"), 1f, 20f).step(1f).initial(clamp(c.getInt("ability2.bleed-seconds", 5), 1f, 20f)).width(240).build(),
                                 DialogInput.numberRange("bleed_dmg", Component.text("Bleed Damage (HP/s)"), 0.5f, 10f).step(0.5f).initial(clamp((float) c.getDouble("ability2.bleed-damage", 1.0), 0.5f, 10f)).width(240).build(),
-                                DialogInput.numberRange("range", Component.text("Slash Range (Blocks)"), 2f, 12f).step(0.5f).initial(clamp((float) c.getDouble("ability2.range", 5.5), 2f, 12f)).width(240).build()
+                                DialogInput.numberRange("range", Component.text("Slash Range (Blocks)"), 2f, 12f).step(0.5f).initial(clamp((float) c.getDouble("ability2.range", 5.5), 2f, 12f)).width(240).build(),
+                                DialogInput.numberRange("anim_sec", Component.text("Slash Animation Duration (s)"), 0.3f, 3.0f).step(0.1f).initial(clamp((float) c.getDouble("ability2.animation-seconds", 0.5), 0.3f, 3.0f)).width(240).build()
                         ))
                         .build())
                 .type(saveBackType((view, p) -> {
@@ -181,6 +182,7 @@ public class ConfigGui {
                     c.set("ability2.bleed-seconds", readInt(view, "bleed_sec", 5));
                     c.set("ability2.bleed-damage", readDouble(view, "bleed_dmg", 1.0));
                     c.set("ability2.range", readDouble(view, "range", 5.5));
+                    c.set("ability2.animation-seconds", readDouble(view, "anim_sec", 0.5));
                 }))
         );
         player.showDialog(dialog);
