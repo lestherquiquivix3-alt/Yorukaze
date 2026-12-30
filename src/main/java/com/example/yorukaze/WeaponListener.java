@@ -2,6 +2,10 @@ package com.example.yorukaze;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.title.Title;
+import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -19,9 +23,13 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -175,40 +183,175 @@ public class WeaponListener implements Listener {
         double bleedDmg = Math.max(0.5, c.getDouble("ability2.bleed-damage", 1.0));
         double range = Math.max(2.0, c.getDouble("ability2.range", 5.5));
 
-        Location eye = player.getEyeLocation();
-        Vector forward = eye.getDirection().normalize();
+        Location originEye = player.getEyeLocation().clone();
+        Vector forward = originEye.getDirection().normalize();
+        Vector worldUp = new Vector(0, 1, 0);
+        Vector right = forward.clone().crossProduct(worldUp);
+        if (right.lengthSquared() < 0.001) right = new Vector(1, 0, 0);
+        else right.normalize();
+        Vector up = right.clone().crossProduct(forward).normalize();
 
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.4f, 0.75f);
-        player.getWorld().playSound(player.getLocation(), Sound.ITEM_TRIDENT_THROW, 1.0f, 1.3f);
-
-        Vector right = new Vector(-forward.getZ(), 0, forward.getX()).normalize();
-        if (right.lengthSquared() < 0.01) right = new Vector(1, 0, 0);
-        for (int i = -6; i <= 6; i++) {
-            double angle = i * 0.14;
-            Location point = eye.clone()
-                    .add(forward.clone().multiply(2.4))
-                    .add(right.clone().multiply(Math.sin(angle) * 2.2))
-                    .add(0, -0.3 + (i * 0.05), 0);
-            player.getWorld().spawnParticle(Particle.DUST, point, 3, 0.05, 0.05, 0.05, 0,
-                    new Particle.DustOptions(Color.fromRGB(220, 38, 38), 1.4f));
-            if (i % 3 == 0) player.getWorld().spawnParticle(Particle.SWEEP_ATTACK, point, 1, 0, 0, 0, 0);
-        }
-
-        internalSkillDamageLock.add(player.getUniqueId());
-        try {
-            for (Entity entity : player.getNearbyEntities(range, range, range)) {
-                if (!(entity instanceof LivingEntity target) || entity.equals(player)) continue;
-                Vector toTarget = target.getLocation().add(0, target.getHeight() * 0.5, 0)
-                        .toVector().subtract(eye.toVector()).normalize();
-                if (forward.dot(toTarget) < 0.25) continue;
-
-                target.damage(damage, player);
-                plugin.applyBleed(target, bleedSec, bleedDmg, player.getUniqueId());
+        // Lock targets in front cone
+        List<LivingEntity> targets = new ArrayList<>();
+        for (Entity entity : player.getNearbyEntities(range, range, range)) {
+            if (!(entity instanceof LivingEntity target) || entity.equals(player)) continue;
+            Vector toTarget = target.getLocation().add(0, target.getHeight() * 0.5, 0)
+                    .toVector().subtract(originEye.toVector()).normalize();
+            if (forward.dot(toTarget) >= 0.20) {
+                targets.add(target);
             }
-        } finally {
-            internalSkillDamageLock.remove(player.getUniqueId());
         }
 
+        // Unsheathe chime + dash impulse
+        player.getWorld().playSound(player.getLocation(), Sound.BLOCK_ANVIL_LAND, 0.35f, 2.0f);
+        player.getWorld().playSound(player.getLocation(), Sound.ITEM_TRIDENT_THROW, 1.1f, 1.6f);
+        player.setVelocity(forward.clone().multiply(0.85).setY(0.15));
         plugin.startAbility2Cooldown(player);
+
+        Particle.DustTransition slashTrail1 = new Particle.DustTransition(Color.WHITE, Color.fromRGB(220, 38, 38), 1.6f);
+        Particle.DustTransition slashTrail2 = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(153, 27, 27), 1.7f);
+        Title.Times slashTimes = Title.Times.times(Duration.ZERO, Duration.ofMillis(200), Duration.ofMillis(120));
+
+        new BukkitRunnable() {
+            int tick = 0;
+
+            @Override
+            public void run() {
+                if (!player.isOnline()) {
+                    cancel();
+                    return;
+                }
+
+                // 1) Cross-screen animated slash HUD on BOTH attacker & hit player(s)
+                Component titleText = null;
+                Component subText = null;
+                switch (tick) {
+                    case 0 -> {
+                        titleText = Component.text("✦", NamedTextColor.WHITE, TextDecoration.BOLD);
+                        subText = Component.text("IAI STANCE", YorukazePlugin.ACCENT_BRIGHT);
+                    }
+                    case 1 -> {
+                        titleText = Component.text("╲                    ", NamedTextColor.WHITE, TextDecoration.BOLD);
+                        subText = Component.text("  ╲                  ", YorukazePlugin.CRIMSON);
+                    }
+                    case 2 -> {
+                        titleText = Component.text("    ╲        ╱       ", YorukazePlugin.ACCENT_BRIGHT, TextDecoration.BOLD);
+                        subText = Component.text("      ╲    ╱         ", NamedTextColor.WHITE);
+                    }
+                    case 3 -> {
+                        titleText = Component.text("━━━━━━━━╳━━━━━━━━", NamedTextColor.WHITE, TextDecoration.BOLD);
+                        subText = Component.text("    ╲   ✦   ╱        ", YorukazePlugin.CRIMSON, TextDecoration.BOLD);
+                    }
+                    case 4 -> {
+                        titleText = Component.text("━━━━━━━ ✦ ━━━━━━━", YorukazePlugin.CRIMSON, TextDecoration.BOLD);
+                        subText = Component.text("     ╱     ╲         ", TextColor.color(0x991B1B));
+                    }
+                    case 5 -> {
+                        titleText = Component.text("   ─  ─ ✦ ─  ─   ", YorukazePlugin.ACCENT_DARK);
+                        subText = Component.empty();
+                    }
+                }
+
+                if (titleText != null) {
+                    Title frame = Title.title(titleText, subText, slashTimes);
+                    player.showTitle(frame);
+                    for (LivingEntity target : targets) {
+                        if (target instanceof Player victim && victim.isOnline()) {
+                            victim.showTitle(frame);
+                        }
+                    }
+                }
+
+                // 2) Multi-frame 3D diagonal katana slash arc in front of attacker
+                if (tick >= 1 && tick <= 4) {
+                    double progress = (tick - 1) / 3.0; // 0.0 -> 1.0
+                    double sweepStart = -1.35 + (progress * 2.1);
+                    double sweepEnd = sweepStart + 0.65;
+
+                    player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.3f, 0.7f + (float) (progress * 0.7));
+
+                    for (double s = sweepStart; s <= sweepEnd; s += 0.12) {
+                        // First diagonal cut (top-right -> bottom-left)
+                        Location p1 = originEye.clone()
+                                .add(forward.clone().multiply(2.8))
+                                .add(right.clone().multiply(s * 2.3))
+                                .add(up.clone().multiply(s * 1.4));
+                        player.getWorld().spawnParticle(Particle.DUST_COLOR_TRANSITION, p1, 3, 0.04, 0.04, 0.04, 0, slashTrail1);
+                        player.getWorld().spawnParticle(Particle.END_ROD, p1, 1, 0.03, 0.03, 0.03, 0.01);
+
+                        // Second reverse diagonal cross-cut (top-left -> bottom-right)
+                        Location p2 = originEye.clone()
+                                .add(forward.clone().multiply(2.8))
+                                .add(right.clone().multiply(-s * 2.3))
+                                .add(up.clone().multiply(s * 1.4));
+                        player.getWorld().spawnParticle(Particle.DUST_COLOR_TRANSITION, p2, 3, 0.04, 0.04, 0.04, 0, slashTrail2);
+                        player.getWorld().spawnParticle(Particle.CRIT, p2, 2, 0.08, 0.08, 0.08, 0.08);
+                    }
+
+                    Location mid = originEye.clone().add(forward.clone().multiply(2.6));
+                    player.getWorld().spawnParticle(Particle.SWEEP_ATTACK, mid, 2, 0.6, 0.4, 0.6, 0);
+                    player.getWorld().spawnParticle(Particle.CHERRY_LEAVES, mid, 6, 1.1, 0.6, 1.1, 0.05);
+
+                    // 3) Viewport-cross particles directly across BOTH attacker & victim screens
+                    spawnViewportSlash(player, progress, slashTrail1);
+                    for (LivingEntity target : targets) {
+                        if (target instanceof Player victim && victim.isOnline()) {
+                            spawnViewportSlash(victim, progress, slashTrail1);
+                        }
+                    }
+                }
+
+                // 4) Tick 4: Impact & Sheathe Detonation!
+                if (tick == 4) {
+                    internalSkillDamageLock.add(player.getUniqueId());
+                    try {
+                        for (LivingEntity target : targets) {
+                            if (!target.isValid() || target.isDead()) continue;
+                            target.damage(damage, player);
+                            plugin.applyBleed(target, bleedSec, bleedDmg, player.getUniqueId());
+                            target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 8, 2, true, false, false));
+
+                            Location hitCenter = target.getLocation().add(0, target.getHeight() * 0.55, 0);
+                            target.getWorld().spawnParticle(Particle.SWEEP_ATTACK, hitCenter, 3, 0.35, 0.35, 0.35, 0);
+                            target.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, hitCenter, 22, 0.5, 0.6, 0.5, 0.25);
+                            target.getWorld().spawnParticle(Particle.CRIT, hitCenter, 18, 0.45, 0.5, 0.45, 0.25);
+                            target.getWorld().spawnParticle(Particle.CHERRY_LEAVES, hitCenter, 16, 0.7, 0.6, 0.7, 0.08);
+                            target.getWorld().spawnParticle(Particle.DUST_COLOR_TRANSITION, hitCenter, 20, 0.45, 0.45, 0.45, 0, slashTrail1);
+                        }
+                    } finally {
+                        internalSkillDamageLock.remove(player.getUniqueId());
+                    }
+
+                    Location burst = originEye.clone().add(forward.clone().multiply(2.8));
+                    player.getWorld().playSound(burst, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.4f, 0.85f);
+                    player.getWorld().playSound(burst, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.9f, 1.5f);
+                    player.getWorld().playSound(burst, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1.2f, 1.8f);
+                }
+
+                if (tick >= 7) {
+                    cancel();
+                }
+                tick++;
+            }
+        }.runTaskTimer(plugin, 0L, 1L);
+    }
+
+    private void spawnViewportSlash(Player viewer, double progress, Particle.DustTransition trail) {
+        Location eye = viewer.getEyeLocation();
+        Vector fwd = eye.getDirection().normalize();
+        Vector right = fwd.clone().crossProduct(new Vector(0, 1, 0));
+        if (right.lengthSquared() < 0.001) right = new Vector(1, 0, 0);
+        else right.normalize();
+        Vector up = right.clone().crossProduct(fwd).normalize();
+
+        double t = -0.85 + (progress * 1.7);
+        for (int i = -2; i <= 2; i++) {
+            double k = t + (i * 0.12);
+            Location pt1 = eye.clone().add(fwd.clone().multiply(1.35)).add(right.clone().multiply(k)).add(up.clone().multiply(k * 0.65));
+            Location pt2 = eye.clone().add(fwd.clone().multiply(1.35)).add(right.clone().multiply(-k)).add(up.clone().multiply(k * 0.65));
+            viewer.spawnParticle(Particle.DUST_COLOR_TRANSITION, pt1, 1, 0, 0, 0, 0, trail);
+            viewer.spawnParticle(Particle.END_ROD, pt2, 1, 0, 0, 0, 0);
+        }
+        viewer.spawnParticle(Particle.SWEEP_ATTACK, eye.clone().add(fwd.clone().multiply(1.4)), 1, 0.25, 0.15, 0.25, 0);
     }
 }
