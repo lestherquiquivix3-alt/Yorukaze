@@ -112,14 +112,12 @@ public class WeaponListener implements Listener {
         Particle.DustTransition critTrail = new Particle.DustTransition(Color.WHITE, Color.fromRGB(220, 38, 38), 2.0f);
         Particle.DustTransition violetTrail = new Particle.DustTransition(Color.fromRGB(192, 132, 252), Color.fromRGB(147, 51, 234), 1.8f);
 
-        // Diagonal katana cut right through the enemy
         for (double s = -1.2; s <= 1.2; s += 0.14) {
             Location slashPt = hitLoc.clone().add(right.clone().multiply(s)).add(up.clone().multiply(s * 0.8));
             world.spawnParticle(Particle.DUST_COLOR_TRANSITION, slashPt, 2, 0.03, 0.03, 0.03, 0, critTrail);
             world.spawnParticle(Particle.END_ROD, slashPt, 1, 0.02, 0.02, 0.02, 0.02);
         }
 
-        // Ground impact ring + sparks
         spawnRing(world, target.getLocation().add(0, 0.15, 0), 1.2, 18,
                 new Particle.DustOptions(Color.fromRGB(192, 132, 252), 1.5f), Particle.SOUL_FIRE_FLAME);
 
@@ -129,7 +127,6 @@ public class WeaponListener implements Listener {
         world.spawnParticle(Particle.CHERRY_LEAVES, hitLoc, 10, 0.5, 0.5, 0.5, 0.06);
         world.spawnParticle(Particle.DUST_COLOR_TRANSITION, hitLoc, 12, 0.3, 0.35, 0.3, 0, violetTrail);
 
-        // Samurai Crit Sound (impact + razor sweep + steel ring + wind snap)
         world.playSound(hitLoc, Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.25f, 1.15f);
         world.playSound(hitLoc, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.05f, 1.65f);
         world.playSound(hitLoc, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.42f, 2.0f);
@@ -154,7 +151,6 @@ public class WeaponListener implements Listener {
         Particle.DustOptions whiteEdge = new Particle.DustOptions(Color.WHITE, 1.4f);
         Location center = player.getLocation().add(0, 1.1, 0);
 
-        // Double-layered katana crescent arc
         for (double a = -1.2; a <= 1.2; a += 0.12) {
             double cos = Math.cos(a);
             double sin = Math.sin(a);
@@ -173,7 +169,6 @@ public class WeaponListener implements Listener {
         world.spawnParticle(Particle.END_ROD, front, 5, 0.6, 0.25, 0.6, 0.04);
         world.spawnParticle(Particle.CHERRY_LEAVES, front, 8, 0.85, 0.35, 0.85, 0.05);
 
-        // Samurai Swing Sound (fast blade whoosh + wind burst + zip + subtle steel ting)
         world.playSound(center, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.15f, 1.45f);
         world.playSound(center, Sound.ENTITY_BREEZE_WIND_BURST, 0.5f, 1.8f);
         world.playSound(center, Sound.ENTITY_ARROW_SHOOT, 0.45f, 1.95f);
@@ -316,11 +311,10 @@ public class WeaponListener implements Listener {
             }
         }
 
-        // Unsheathe katana from scabbard sound + sonic dash
+        // Unsheathe katana from scabbard sound + standing stance wind ring (no dash)
         world.playSound(originBase, Sound.BLOCK_GRINDSTONE_USE, 0.75f, 1.95f);
         world.playSound(originBase, Sound.ENTITY_IRON_GOLEM_REPAIR, 0.5f, 2.0f);
         world.playSound(originBase, Sound.ENTITY_BREEZE_WIND_BURST, 0.8f, 1.6f);
-        player.setVelocity(flatForward.clone().multiply(1.55).setY(0.18));
         spawnRing(world, originBase.clone().add(0, 0.25, 0), 1.8, 28,
                 new Particle.DustOptions(Color.fromRGB(192, 132, 252), 2.0f), Particle.END_ROD);
         plugin.startAbility2Cooldown(player);
@@ -347,11 +341,10 @@ public class WeaponListener implements Listener {
                 double progress = (double) tick / totalTicks;
 
                 if (progress <= 0.35) {
-                    Location trailLoc = player.getLocation().add(0, 0.4, 0);
-                    world.spawnParticle(Particle.SOUL_FIRE_FLAME, trailLoc, 8, 0.35, 0.2, 0.35, 0.04);
-                    world.spawnParticle(Particle.WITCH, trailLoc, 10, 0.4, 0.3, 0.4, 0.08);
-                    world.spawnParticle(Particle.CLOUD, trailLoc, 5, 0.3, 0.1, 0.3, 0.03);
-                    world.spawnParticle(Particle.DUST_COLOR_TRANSITION, trailLoc, 10, 0.35, 0.3, 0.35, 0, whiteToViolet);
+                    Location stanceLoc = originBase.clone().add(0, 0.4, 0);
+                    world.spawnParticle(Particle.SOUL_FIRE_FLAME, stanceLoc, 6, 0.5, 0.25, 0.5, 0.03);
+                    world.spawnParticle(Particle.WITCH, stanceLoc, 8, 0.6, 0.35, 0.6, 0.05);
+                    world.spawnParticle(Particle.DUST_COLOR_TRANSITION, stanceLoc, 8, 0.5, 0.3, 0.5, 0, whiteToViolet);
                 }
 
                 if (progress >= 0.10 && progress <= 0.85) {
@@ -444,7 +437,6 @@ public class WeaponListener implements Listener {
                     world.playSound(centerBlast, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.9f, 1.4f);
                 }
 
-                // Final katana sheathe click at end of animation
                 if (tick == totalTicks - 1) {
                     world.playSound(player.getLocation(), Sound.BLOCK_ANVIL_LAND, 0.25f, 2.0f);
                     world.playSound(player.getLocation(), Sound.ENTITY_IRON_GOLEM_REPAIR, 0.35f, 1.85f);
